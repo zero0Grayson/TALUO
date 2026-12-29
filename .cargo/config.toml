@@ -1,0 +1,17 @@
+[source.crates-io]
+replace-with = "ustc-sparse"
+
+[source.ustc-sparse]
+registry = "sparse+https://mirrors.ustc.edu.cn/crates.io-index/"
+
+[net]
+git-fetch-with-cli = true
+retry = 10
+
+[http]
+multiplexing = false
+timeout = 60
+low-speed-limit = 1
+
+[build]
+jobs = 2

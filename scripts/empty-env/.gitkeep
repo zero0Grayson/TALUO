@@ -1,0 +1,1 @@
+# Empty env directory for isolated share builds (prevents Vite from loading developer .env files).

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- 排除硬件 Keystore 加密的 API 密钥密文，避免重装/迁移后变成无法解密的无效数据 -->
+    <exclude domain="sharedpref" path="fateloom_secrets.xml" />
+</full-backup-content>

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "zero-fateloom",
+  "identifier": "com.zero.fateloom.share",
+  "build": {
+    "beforeBuildCommand": "npm run build:share",
+    "frontendDist": "../dist-share"
+  },
+  "bundle": {
+    "shortDescription": "zero · 命运织机（分享版）",
+    "longDescription": "zero · 命运织机 —— 塔罗占卜（独立分享版，不含开发者个人 API 配置）"
+  }
+}

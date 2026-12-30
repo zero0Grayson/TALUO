@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Spread, SpreadSlot } from '../data/spreads';
-import type { TarotCard } from '../data/tarot';
+import { TAROT_BY_ID, type TarotCard } from '../data/tarot';
 import { aiGreeting } from '../lib/ai';
 import type { ChatMessage, DrawnCard, ReadingSession } from '../types';
 import { Icon } from './Art';
@@ -86,25 +86,250 @@ export function Tray({
 }: TrayProps) {
   const [input, setInput] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const stickToBottomRef = useRef(true);
+  const prevChatOpenRef = useRef(false);
+  const prevMsgCountRef = useRef(0);
+  const expandedRef = useRef(false);
+  const chatOpenRef = useRef(false);
+  const onCloseAIRef = useRef(onCloseAI);
+  const touchStateRef = useRef<{
+    active: boolean;
+    startY: number;
+    startScrollTop: number;
+    manualStartY: number;
+    manualStartScroll: number;
+    lastY: number;
+    lastTime: number;
+    velocity: number;
+    nativeMoved: boolean;
+    manualActive: boolean;
+    rafId: number | null;
+  }>({
+    active: false,
+    startY: 0,
+    startScrollTop: 0,
+    manualStartY: 0,
+    manualStartScroll: 0,
+    lastY: 0,
+    lastTime: 0,
+    velocity: 0,
+    nativeMoved: false,
+    manualActive: false,
+    rafId: null,
+  });
   const chatOpen = session.chatOpen;
   const isStreaming = thinking && streamingId !== null;
 
+  expandedRef.current = expanded;
+  chatOpenRef.current = chatOpen;
+  onCloseAIRef.current = onCloseAI;
+
+  // 清理惯性动画帧
+  useEffect(() => {
+    return () => {
+      const ts = touchStateRef.current;
+      if (ts.rafId !== null) {
+        cancelAnimationFrame(ts.rafId);
+        ts.rafId = null;
+      }
+    };
+  }, []);
+
+  // 支持 Esc 与 Android 返回键：全屏态先退出全屏回到分栏，再按才收起对话窗口
+  useEffect(() => {
+    const handleBack = () => {
+      if (!chatOpenRef.current) return false;
+      if (expandedRef.current) {
+        setExpanded(false);
+        return true;
+      }
+      onCloseAIRef.current();
+      return true;
+    };
+    const w = window as Window & { __fateloomHandleBack?: () => boolean };
+    w.__fateloomHandleBack = handleBack;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && handleBack()) {
+        event.preventDefault();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (w.__fateloomHandleBack === handleBack) delete w.__fateloomHandleBack;
+    };
+  }, []);
+
+  const handleBodyScroll = () => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const ts = touchStateRef.current;
+    if (ts.active && !ts.manualActive && Math.abs(el.scrollTop - ts.startScrollTop) > 1) {
+      ts.nativeMoved = true;
+    }
+    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+  };
+
+  // 兜底触摸滑动（仅当某机型 WebView 原生滚动未响应时才接管，绝不干扰原生滑动）
   useEffect(() => {
     if (!chatOpen) return;
     const el = bodyRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    const ts = touchStateRef.current;
+
+    const stopInertia = () => {
+      if (ts.rafId !== null) {
+        cancelAnimationFrame(ts.rafId);
+        ts.rafId = null;
+      }
+    };
+
+    const onTouchStart = (event: TouchEvent) => {
+      if (event.touches.length !== 1) return;
+      stopInertia();
+      if (el.scrollHeight <= el.clientHeight + 1) {
+        ts.active = false;
+        return;
+      }
+      const y = event.touches[0].clientY;
+      ts.active = true;
+      ts.startY = y;
+      ts.startScrollTop = el.scrollTop;
+      ts.manualStartY = y;
+      ts.manualStartScroll = el.scrollTop;
+      ts.lastY = y;
+      ts.lastTime = performance.now();
+      ts.velocity = 0;
+      ts.nativeMoved = false;
+      ts.manualActive = false;
+    };
+
+    const onTouchMove = (event: TouchEvent) => {
+      if (!ts.active || event.touches.length !== 1) return;
+      const y = event.touches[0].clientY;
+      const now = performance.now();
+      const deltaFromStart = y - ts.startY;
+      const dt = Math.max(1, now - ts.lastTime);
+      const dyStep = y - ts.lastY;
+      ts.velocity = dyStep / dt;
+      ts.lastY = y;
+      ts.lastTime = now;
+
+      // 手指向下拖（想往上看历史/开头）时立即停止流式自动贴底
+      if (deltaFromStart > 6) {
+        stickToBottomRef.current = false;
+      }
+
+      if (ts.nativeMoved) return;
+      if (!ts.manualActive && Math.abs(el.scrollTop - ts.startScrollTop) > 1) {
+        ts.nativeMoved = true;
+        return;
+      }
+      if (el.scrollHeight <= el.clientHeight + 1) return;
+      if (!ts.manualActive && Math.abs(deltaFromStart) > 22) {
+        // 超过 Android 默认 touch slop 仍未触发原生滚动时才平滑接管
+        const maxScroll = el.scrollHeight - el.clientHeight;
+        const canMoveDown = deltaFromStart < 0 && el.scrollTop < maxScroll - 1;
+        const canMoveUp = deltaFromStart > 0 && el.scrollTop > 1;
+        if (!canMoveDown && !canMoveUp) return;
+        ts.manualActive = true;
+        ts.manualStartY = y;
+        ts.manualStartScroll = el.scrollTop;
+      }
+      if (ts.manualActive) {
+        const maxScroll = el.scrollHeight - el.clientHeight;
+        const next = Math.max(0, Math.min(maxScroll, ts.manualStartScroll - (y - ts.manualStartY)));
+        el.scrollTop = next;
+        stickToBottomRef.current = maxScroll - next < 48;
+      }
+    };
+
+    const onTouchEnd = () => {
+      if (!ts.active) return;
+      const wasManual = ts.manualActive;
+      let v = ts.velocity;
+      ts.active = false;
+      ts.manualActive = false;
+      if (!wasManual || Math.abs(v) < 0.08) return;
+
+      let prevTime = performance.now();
+      const step = (now: number) => {
+        const dt = Math.min(32, Math.max(1, now - prevTime));
+        prevTime = now;
+        const maxScroll = el.scrollHeight - el.clientHeight;
+        if (maxScroll <= 0 || Math.abs(v) < 0.03) {
+          ts.rafId = null;
+          return;
+        }
+        const next = el.scrollTop - v * dt;
+        el.scrollTop = Math.max(0, Math.min(maxScroll, next));
+        if (next <= 0 || next >= maxScroll) {
+          ts.rafId = null;
+          return;
+        }
+        v *= Math.pow(0.92, dt / 16);
+        ts.rafId = requestAnimationFrame(step);
+      };
+      ts.rafId = requestAnimationFrame(step);
+    };
+
+    const onWheel = (event: WheelEvent) => {
+      if (event.deltaY < 0) stickToBottomRef.current = false;
+    };
+
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: true });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    el.addEventListener('wheel', onWheel, { passive: true });
+    return () => {
+      stopInertia();
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+      el.removeEventListener('wheel', onWheel);
+    };
+  }, [chatOpen]);
+
+  useEffect(() => {
+    if (!chatOpen) {
+      prevChatOpenRef.current = false;
+      prevMsgCountRef.current = session.chat.length;
+      stickToBottomRef.current = true;
+      setExpanded(false);
+      return;
+    }
+    const el = bodyRef.current;
+    const justOpened = !prevChatOpenRef.current;
+    const msgCountIncreased = session.chat.length > prevMsgCountRef.current;
+    const lastMsg = session.chat[session.chat.length - 1];
+    prevChatOpenRef.current = true;
+    prevMsgCountRef.current = session.chat.length;
+
+    if (!el) return;
+    if (justOpened || (msgCountIncreased && lastMsg?.role === 'user')) {
+      stickToBottomRef.current = true;
+      requestAnimationFrame(() => {
+        if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
+      });
+    } else if (stickToBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
   }, [chatOpen, session.chat.length, thinking, session.chat]);
 
   useEffect(() => {
-    if (chatOpen) {
+    if (chatOpen && window.innerHeight > 560) {
       const timer = window.setTimeout(() => inputRef.current?.focus(), 260);
       return () => window.clearTimeout(timer);
     }
   }, [chatOpen]);
 
   const copyText = (id: string, text: string) => {
+    if (!text) return;
     const flagCopied = () => {
       setCopiedId(id);
       window.setTimeout(() => setCopiedId((current) => (current === id ? null : current)), 1600);
@@ -114,9 +339,15 @@ export function Tray({
       area.value = text;
       area.setAttribute('readonly', '');
       area.style.position = 'fixed';
+      area.style.top = '0';
+      area.style.left = '0';
+      area.style.width = '1px';
+      area.style.height = '1px';
       area.style.opacity = '0';
       document.body.appendChild(area);
+      area.focus();
       area.select();
+      area.setSelectionRange(0, text.length);
       let ok = false;
       try {
         ok = document.execCommand('copy');
@@ -144,6 +375,7 @@ export function Tray({
     event.preventDefault();
     const text = input.trim();
     if (!text || thinking) return;
+    stickToBottomRef.current = true;
     onSend(text);
     setInput('');
   };
@@ -152,9 +384,16 @@ export function Tray({
 
   if (chatOpen) {
     const lastMessage = session.chat[session.chat.length - 1];
+    const latestAssistant = [...session.chat].reverse().find((m) => m.role === 'assistant' && m.text.trim().length > 0) ?? null;
+    const latestAssistantStreaming = Boolean(latestAssistant && latestAssistant.id === streamingId);
     const canRegenerate = complete && lastMessage?.role === 'assistant' && !thinking;
+    const flippedCards = session.drawn.filter((card) => card.flipped);
     return (
-      <section className="tray tray--open" data-testid="tray" aria-label="AI 解牌对话窗口">
+      <section
+        className={`tray tray--open ${expanded ? 'tray--expanded' : ''}`}
+        data-testid="tray"
+        aria-label="AI 解牌对话窗口"
+      >
         <button type="button" className="tray-grip" onClick={onCloseAI} aria-label="向下收起重置对话窗口">
           <span />
         </button>
@@ -177,6 +416,30 @@ export function Tray({
             </p>
           </div>
           <div className="chat-head-actions">
+            <button
+              type="button"
+              className={`btn btn-xs chat-expand-btn ${expanded ? 'btn-gold is-expanded' : 'btn-outline'}`}
+              onClick={() => setExpanded((prev) => !prev)}
+              data-testid="toggle-ai-fullscreen"
+              aria-pressed={expanded}
+              title={expanded ? '退出全屏，切回分栏对照' : '全屏阅读解读'}
+            >
+              <Icon name={expanded ? 'shrink' : 'expand'} />
+              <span>{expanded ? '分栏' : '全屏'}</span>
+            </button>
+            {latestAssistant && (
+              <button
+                type="button"
+                className="btn btn-outline btn-xs chat-head-copy"
+                onClick={() => copyText('__latest__', latestAssistant.text)}
+                disabled={latestAssistantStreaming}
+                data-testid="copy-latest-btn"
+                title="复制最新一条解牌回答"
+              >
+                <Icon name="copy" />
+                <span>{copiedId === '__latest__' ? '已复制' : '复制'}</span>
+              </button>
+            )}
             {canRegenerate && (
               <button
                 type="button"
@@ -185,26 +448,42 @@ export function Tray({
                 title="重新生成整体解读"
               >
                 <Icon name="refresh" />
-                重新生成
+                <span>重生成</span>
               </button>
             )}
             {complete && (
               <button type="button" className="btn btn-outline btn-xs" onClick={onStore} data-testid="store-btn">
                 <Icon name="check" />
-                收纳并保存
+                <span>收纳</span>
               </button>
             )}
             <button type="button" className="btn btn-ghost btn-xs" onClick={onCloseAI} data-testid="close-ai-btn">
               <Icon name="arrowDown" />
-              收起
+              <span>收起</span>
             </button>
           </div>
         </div>
+        {expanded && flippedCards.length > 0 && (
+          <div className="chat-mini-strip" aria-label="本次已翻开的牌">
+            {flippedCards.map((drawn) => {
+              const card = TAROT_BY_ID[drawn.cardId];
+              const slot = spread.slots[drawn.slotIndex];
+              if (!card || !slot) return null;
+              return (
+                <span key={`${drawn.slotIndex}-${drawn.cardId}`} className="chat-mini-pill">
+                  <em>{slot.name}</em>
+                  <strong>{card.nameZh}</strong>
+                  <small>{drawn.reversed ? '逆' : '正'}</small>
+                </span>
+              );
+            })}
+          </div>
+        )}
         {chatMode === 'api' ? (
           <p className={`chat-disclaimer ${apiFallback ? 'is-error' : 'is-api'}`} data-testid="ai-disclaimer">
             {apiFallback
               ? `上一次真实模型请求没有成功（${apiFallback}），已自动改用本地演示解读；本地回答不是真实 AI 模型的回答。`
-              : `回答来自真实大模型接口（${apiModel}）。API 密钥只保存在本次打开期间，不会写入存档或日志；模型也可能出错，请自行判断。`}
+              : `回答来自真实大模型接口（${apiModel}）。API 密钥保存在本机安全存储中，不会写入存档或日志；模型也可能出错，请自行判断。`}
           </p>
         ) : (
           <p className="chat-disclaimer" data-testid="ai-disclaimer">
@@ -212,42 +491,46 @@ export function Tray({
           </p>
         )}
 
-        <div className="chat-body" ref={bodyRef} data-testid="chat-body">
-          {session.chat.length === 0 && (
-            <div className="chat-empty">
-              <div className="chat-empty-mascot">
-                <Mascot className="chat-empty-svg" />
-              </div>
-              <p>{aiGreeting(session)}</p>
+        <div className="chat-body-wrap">
+          <div className="chat-body" ref={bodyRef} onScroll={handleBodyScroll} data-testid="chat-body">
+            <div className="chat-messages">
+              {session.chat.length === 0 && (
+                <div className="chat-empty">
+                  <div className="chat-empty-mascot">
+                    <Mascot className="chat-empty-svg" />
+                  </div>
+                  <p>{aiGreeting(session)}</p>
+                </div>
+              )}
+              {session.chat.map((message) =>
+                message.role === 'user' ? (
+                  <div key={message.id} className="chat-msg is-user">
+                    <div className="bubble">{message.text}</div>
+                  </div>
+                ) : (
+                  <AssistantMessage
+                    key={message.id}
+                    message={message}
+                    streaming={message.id === streamingId}
+                    onCopy={(text) => copyText(message.id, text)}
+                    copied={copiedId === message.id}
+                  />
+                ),
+              )}
+              {thinking && !isStreaming && (
+                <div className="chat-msg is-assistant" data-testid="chat-thinking">
+                  <span className="chat-avatar" aria-hidden="true">
+                    <Icon name="spark" />
+                  </span>
+                  <div className="bubble typing-bubble" aria-label="正在生成解读">
+                    <span />
+                    <span />
+                    <span />
+                  </div>
+                </div>
+              )}
             </div>
-          )}
-          {session.chat.map((message) =>
-            message.role === 'user' ? (
-              <div key={message.id} className="chat-msg is-user">
-                <div className="bubble">{message.text}</div>
-              </div>
-            ) : (
-              <AssistantMessage
-                key={message.id}
-                message={message}
-                streaming={message.id === streamingId}
-                onCopy={(text) => copyText(message.id, text)}
-                copied={copiedId === message.id}
-              />
-            ),
-          )}
-          {thinking && !isStreaming && (
-            <div className="chat-msg is-assistant" data-testid="chat-thinking">
-              <span className="chat-avatar" aria-hidden="true">
-                <Icon name="spark" />
-              </span>
-              <div className="bubble typing-bubble" aria-label="正在生成解读">
-                <span />
-                <span />
-                <span />
-              </div>
-            </div>
-          )}
+          </div>
         </div>
 
         {quickPrompts.length > 0 && (

@@ -32,7 +32,9 @@ export type IconName =
   | 'cards'
   | 'hand'
   | 'star'
-  | 'wand';
+  | 'wand'
+  | 'expand'
+  | 'shrink';
 
 export function Icon({
   name,
@@ -181,6 +183,10 @@ function iconPaths(name: IconName): ReactNode {
           <path d="M12 10.8v5.4M12 7.4v.3" />
         </>
       );
+    case 'expand':
+      return <path d="M4.5 9.2V4.5h4.7M14.8 4.5h4.7v4.7M19.5 14.8v4.7h-4.7M9.2 19.5H4.5v-4.7" />;
+    case 'shrink':
+      return <path d="M9.2 4.5v4.7H4.5M19.5 9.2h-4.7V4.5M14.8 19.5v-4.7h4.7M4.5 14.8h4.7v4.7" />;
     case 'image':
       return (
         <>

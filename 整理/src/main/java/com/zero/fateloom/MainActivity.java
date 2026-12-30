@@ -55,6 +55,8 @@ public class MainActivity extends Activity {
 
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#05070f"));
+        webView.setVerticalScrollBarEnabled(true);
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         WebSettings s = webView.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -490,10 +492,22 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
-        } else {
-            moveTaskToBack(true);
+        if (webView != null) {
+            webView.evaluateJavascript(
+                    "(function(){return window.__fateloomHandleBack ? Boolean(window.__fateloomHandleBack()) : false;})()",
+                    value -> {
+                        if ("true".equals(value)) return;
+                        runOnUiThread(() -> {
+                            if (webView != null && webView.canGoBack()) {
+                                webView.goBack();
+                            } else {
+                                moveTaskToBack(true);
+                            }
+                        });
+                    }
+            );
+            return;
         }
+        moveTaskToBack(true);
     }
 }

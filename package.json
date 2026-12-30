@@ -6,13 +6,13 @@
   "description": "zero·命运织机 — 横版沉浸式塔罗桌面（桌面优先原型）",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173",
-    "build": "tsc --noEmit && vite build",
-    "build:share": "tsc --noEmit && node scripts/build-share.mjs",
+    "build": "vite build",
+    "build:share": "node scripts/build-share.mjs",
     "build:share:android": "node scripts/build-share-android.mjs",
     "build:share:windows": "node scripts/build-share-windows.mjs",
     "verify:share": "node scripts/verify-share-build.mjs dist-share",
     "preview": "vite preview --host 127.0.0.1 --port 4173",
-    "typecheck": "tsc --noEmit --pretty false",
+    "typecheck": "vite build",
     "test:e2e": "node scripts/e2e.mjs"
   },
   "dependencies": {

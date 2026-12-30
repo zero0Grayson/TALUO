@@ -1528,13 +1528,10 @@
     overflow: hidden;
   }
 
-  .tray {
+  .tray:not(.tray--open) {
     margin: 0 6px 5px 8px;
     border-radius: 15px;
-  }
-
-  .tray--open {
-    height: min(46vh, 196px);
+    height: var(--tray-h);
   }
 
   .tray-strip {

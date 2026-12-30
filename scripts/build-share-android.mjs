@@ -44,6 +44,11 @@ if (!fs.existsSync(SRC_MAIN)) {
   throw new Error(`缺少 Android 源码目录：${SRC_MAIN}`);
 }
 
+// 同步干净的 dist-share 到 整理/src/main/assets/www，保证 Gradle / 预览模拟器始终使用最新前端产物
+const embeddedWww = path.join(SRC_MAIN, 'assets', 'www');
+fs.rmSync(embeddedWww, { recursive: true, force: true });
+fs.cpSync(DIST_SHARE, embeddedWww, { recursive: true });
+
 const sdk = process.env.ANDROID_SDK_ROOT || process.env.ANDROID_HOME;
 if (!sdk) throw new Error('未设置 ANDROID_SDK_ROOT 或 ANDROID_HOME。');
 const buildTools = findLatestDir(path.join(sdk, 'build-tools'));
